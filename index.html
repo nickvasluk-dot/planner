@@ -328,6 +328,7 @@ if(S.ver<6){DEF_TPL.filter(d=>['dogovor'].includes(d.id)&&!S.templates.some(t=>t
 if(S.ver<7){S.templates=S.templates.filter(t=>t.id!=='remarks');S.templates.forEach(t=>{if(t.id==='memo'&&!/Замечания заказчика/.test(t.body))t.body=t.body.replace(/(Участвуют отделы:[^\n]*\n)/,'$1Письмо-замечания: {{Замечания заказчика}}\n');});S.ver=7;}
 if(S.ver<8){DEF_TPL.filter(d=>d.id==='launch'&&!S.templates.some(t=>t.id===d.id)).forEach(d=>S.templates.push(JSON.parse(JSON.stringify(d))));S.projects.forEach(p=>{if(p.stage==='АС')p.stage='А+С';else if(p.stage==='П'||p.stage==='Р')p.stage='';});S.ver=8;}
 if(S.ver<9){S.projects.forEach(p=>{if(p.stage==='Тендерная документация'){p.stage='';p.tender=true;}});S.ver=9;}
+if(S.ver<10){S.settings.blockNotify='нет';S.ver=10;}
 Object.keys(S.log).sort().slice(0,-14).forEach(k=>delete S.log[k]); // 7 ч = сумма блоков с задачами в расписании из книги
 
 /* ---------- обучение по фактическим затратам (на устройстве, без сервера) ---------- */
@@ -1070,7 +1071,7 @@ function syView(){
   return h;}
 const proj=id=>S.projects.find(p=>p.id===id);
 let tab='today';
-let ui={po:'',fp:'',fs:'open',fk:'',reserve:false,mode:S.tasks.some(t=>t.type)?'blocks':'list',doc:{tpl:'',project:'',task:'',vals:{}}};
+let ui={po:'',fp:'',fs:'open',fk:'',reserve:false,mode:'list',doc:{tpl:'',project:'',task:'',vals:{}}};
 const isHome=t=>t.kind==='home';
 const rem=t=>{const e0=+t.est>0?+t.est:(isHome(t)?0.5:1),e=e0*lk(t,e0);return Math.max(0,Math.round((e-(+t.spent||0))*100)/100);};
 const nowMin=()=>{const n=new Date();return n.getHours()*60+n.getMinutes();};
@@ -1269,8 +1270,12 @@ function odAsk(t,wasDue,hq){
   dlg.innerHTML=`<form method="dialog"><h3>Выполнена просроченная задача</h3><div class="s">«${esc(t.title.slice(0,80))}» была просрочена (срок ${fmt(wasDue)}). Вы хотите, чтобы она повторно отобразилась сегодня?</div><div class="bar" style="flex-direction:column;align-items:stretch"><button type="button" class="pri" data-act="odyes" data-id="${t.id}">Да, показать сегодня как текущую</button><button type="button" data-act="odno" data-id="${t.id}">Нет, убрать из плана на сегодня</button></div></form>`;
   dlg.onclose=()=>{const o=ui.od;ui.od=null;dlg.onclose=null;if(o)setTimeout(()=>iqAsk(o.t,o.h),0);};
   dlg.showModal();}
+let DONE_TS=[];
 function iqAsk(t,hrs){
   if(S.settings.iqoff||isHome(t)||isCallT(t)||entOf(t)!=='task')return;
+  /* вечерний разбор дня, утренние отметки и пакетное закрытие не отражают время работы: вопрос не задаём */
+  const nowT=Date.now();DONE_TS=DONE_TS.filter(x=>nowT-x<5*60e3);const batch=DONE_TS.length>=1;DONE_TS.push(nowT);
+  if(offHours()||batch)return;
   ui.iq={h:Math.max(.25,Math.round((+hrs||.5)*100)/100)};dlg.onchange=null;dlg.onclose=null;
   dlg.innerHTML=`<form method="dialog"><h3>Прерывали ли вас, пока вы делали «${esc(t.title.slice(0,60))}»?</h3><div class="s">Сколько минут в сумме ушло на отвлечения. Это нужно, чтобы планировать день с учётом ваших реальных прерываний.</div><div class="bar" style="flex-wrap:wrap"><button type="button" class="pri" data-act="iq" data-m="0">Нет</button>${[5,10,15,30,60].map(m=>`<button type="button" data-act="iq" data-m="${m}">${m} мин</button>`).join('')}<button type="button" data-act="iq" data-m="x">Другое…</button></div><div class="row"><button value="cancel">Не отвечать</button></div></form>`;
   try{dlg.showModal();}catch(e){}}
@@ -1280,8 +1285,9 @@ function iqRec(m){
   S.learn.iq=S.learn.iq||[];S.learn.iq.push(e);if(S.learn.iq.length>1500)S.learn.iq.splice(0,S.learn.iq.length-1500);
   if(m>0){const L=dayLog();L.lost=(L.lost||0)+m;L.hits=(L.hits||0)+1;S.learn.hits.push({h:e.h,m});if(S.learn.hits.length>200)S.learn.hits.shift();}
   ui.iq=null;save();render();toast(m>0?'Записано: '+m+' мин прерываний':'Записано: без прерываний');}
+function iqHoursOk(h){const B=parseBlocks(S.settings.blocks);if(!B.length)return true;const a=Math.min.apply(null,B.map(b=>b.from)),z=Math.max.apply(null,B.map(b=>b.to));return h>=Math.floor(a/60)&&h<Math.ceil(z/60);}
 function iqModel(){
-  const q=(S.learn.iq||[]).filter(x=>x.th>0);if(q.length<IQMIN)return null;
+  const q=(S.learn.iq||[]).filter(x=>x.th>0&&iqHoursOk(x.h)&&x.dw>=1&&x.dw<=5);if(q.length<IQMIN)return null;
   const tot=a=>({m:a.reduce((z,x)=>z+x.m,0),h:a.reduce((z,x)=>z+x.th,0),n:a.length,k:a.filter(x=>x.m>0).length});
   const g=tot(q),G=g.m/60/g.h,K=2;
   const rate=a=>{const t=tot(a);return {r:(t.m/60+K*G)/(t.h+K),n:t.n,k:t.k,m:t.m,wh:t.h};};
@@ -1297,7 +1303,7 @@ function intrView(){
   if(!M)return h+`<div class="s">Пока мало данных: ${q.length} из ${IQMIN} ответов. После каждой выполненной задачи приложение спрашивает, сколько минут вас прерывали. Когда ответов хватит, здесь появится разбор по часам, дням недели и числам месяца, и план начнёт его учитывать.</div>`;
   const pm=r=>Math.round(r.r*60),mx=Math.max(1,...[...Array(24).keys()].map(x=>pm(M.hour(x))));
   const bar=(v,m)=>`<div style="background:var(--bd);border-radius:5px;height:7px;margin:2px 0 6px"><div style="width:${Math.round(100*v/m)}%;background:var(--org,#e08a00);height:7px;border-radius:5px"></div></div>`;
-  h+=`<div class="s">Ответов: ${M.g.n}. Прерывали в ${M.g.k} из них (${Math.round(100*M.g.k/M.g.n)}%), в среднем ${M.g.k?Math.round(M.g.m/M.g.k):0} мин. Потери: около ${Math.round(M.G*60)} мин на рабочий час. Время суток берётся по моменту завершения задачи.</div>`;
+  h+=`<div class="s">Ответов: ${M.g.n}. Прерывали в ${M.g.k} из них (${Math.round(100*M.g.k/M.g.n)}%), в среднем ${M.g.k?Math.round(M.g.m/M.g.k):0} мин. Потери: около ${Math.round(M.G*60)} мин на рабочий час. Время суток берётся по моменту завершения задачи; отметки вне рабочих часов (вечерний разбор дня, выходные) и пакетные отметки не учитываются.</div>`;
   const hs=[...new Set(M.q.map(x=>x.h))].sort((a,b)=>a-b),hv=hs.map(x=>({h:x,...M.hour(x)}));
   h+=`<div class="s" style="color:var(--tx)"><b>По времени суток</b> (мин потерь на рабочий час)</div>`+hv.map(x=>`<div class="s" style="color:var(--tx)">${x.h}:00–${x.h+1}:00 · ${pm(x)} мин <span style="color:var(--mut)">(ответов ${x.n})</span></div>${bar(pm(x),mx)}`).join('');
   const dv=[1,2,3,4,5,6,0].map(d=>({d,...M.dow(d)})).filter(x=>x.n>0),mx2=Math.max(1,...dv.map(pm));
@@ -1620,11 +1626,9 @@ function vToday(){
   const tq=triageQueue();
   if(tq.length)h+=`<div class="warn">Ждут разбора: ${tq.length} (без срока, просрочены больше 30 дней или во входящих). <button data-act="triage">Разобрать</button></div>`;
   const weekend=isWkEnd(t0);
-  h+=`<div class="seg"><button data-act="mode" data-m="blocks" class="${ui.mode==='blocks'?'on':''}">По блокам дня</button><button data-act="mode" data-m="list" class="${ui.mode==='list'?'on':''}">Списком</button></div>`;
   if(STAGE>=2)h+=`<h2>Рабочие задачи</h2><form id="qq" class="qa" style="margin:8px 0"><input type="text" id="qqtext" name="text" placeholder="Новая рабочая задача: например, «Проверить замечания по разделу ОВ для объекта А до среды, примерно два часа»" autocomplete="off"><div class="bar"><button class="pri">+ Добавить</button>${aiOn()?'<button type="button" data-act="qai">ИИ-разбор</button>':''}</div></form>`;
   SHOWN=new Set(cl.map(c=>c.id));
-  if(ui.mode==='blocks')h+=blockView();
-  else{
+  {
     P.day.forEach(t=>SHOWN.add(t.id));
     h+=`<h2>План на ${fmt(t0)} · ${P.used} из ${P.cap} ч</h2>`;
     h+=P.day.length?P.day.map(dayCard).join(''):'<div class="empty">На сегодня задач нет 🎉</div>';
@@ -1636,7 +1640,9 @@ function vToday(){
   if(STAGE<3){const rl=risksList();if(rl.length)h+=`<details><summary>Риски по срокам (${rl.length})</summary>${riskView()}</details>`;}
   const pp=S.tasks.filter(t=>isOpen(t)&&!isHome(t)&&t.hold&&t.hold>t0&&(t.hp||t.mvd===t0)&&!t.repeat&&!isCallT(t));
   if(pp.length)h+=`<details style="margin-top:8px"><summary>⏳ Отложено (${pp.length}) — вернутся в план в указанный день</summary>${pp.map(t=>`<div class="cr"><span class="grow s">${esc(t.title)} — до ${fmt(t.hold)}${t.due&&t.due<=t0?' <span class="b red">срок '+(t.due<t0?'прошёл':'сегодня')+'</span>':''}</span><button data-act="tunhold" data-id="${t.id}">Вернуть</button></div>`).join('')}</details>`;
-  if(weekend)return head0+`<div class="warn">Сегодня выходной: показаны только бытовые дела. Рабочее свёрнуто ниже.</div>`+homeSection()+`<div class="bar"><button data-tab="buy">🛒 Список покупок${S.shop.filter(i=>!i.done).length?' ('+S.shop.filter(i=>!i.done).length+')':''}</button></div><details style="margin-top:10px"><summary>💼 Рабочее на сегодня (звонки, сигналы, план)</summary>${h}</details>`;
+  if(weekend){const wkT=S.tasks.filter(t=>isOpen(t)&&t.wkd===t0&&!isHome(t)&&!isCallT(t)),wkH=Math.round(wkT.reduce((z,t)=>z+(rem(t)||0),0)*10)/10,sat=dt(t0).getDay()===6;
+    const wkBlock=`<div class="bar"><button class="pri" data-act="wkform">💼 Сформировать ${sat?'рабочую субботу':'рабочее воскресенье'}</button></div>`+(wkT.length?`<h2>${sat?'Рабочая суббота':'Рабочее воскресенье'} · ${wkT.length} зад., около ${wkH} ч</h2>${wkT.map(dayCard).join('')}<div class="bar"><button data-act="wkclear">Отменить рабочий выходной</button></div>`:'');
+    return head0+`<div class="warn">Сегодня выходной: показаны только бытовые дела${wkT.length?' и выбранные вами рабочие задачи':''}. Если работаете — сформируйте рабочий день кнопкой ниже.</div>`+wkBlock+homeSection()+`<div class="bar"><button data-tab="buy">🛒 Список покупок${S.shop.filter(i=>!i.done).length?' ('+S.shop.filter(i=>!i.done).length+')':''}</button></div><details style="margin-top:10px"><summary>💼 Рабочее на сегодня (звонки, сигналы, план)</summary>${h}</details>`;}
   const hn=planDay('home').day.length;
   return head0+h+`<details style="margin-top:10px" ${offHours()?'open':''}><summary><b>🏠 Дом</b> · на сегодня: ${hn}</summary>${homeSection()}</details>`;
 }
@@ -2468,7 +2474,6 @@ function runImport(){
     const c=S.tasks.filter(x=>x.id!==cur.id&&x.project===cur.project&&(x.title.toLowerCase()===tok.toLowerCase()||x.title.toLowerCase().startsWith(tok.toLowerCase())));
     if(c.length===1)ids.push(c[0].id);else unres.push('«'+cur.title.slice(0,35)+'»: не удалось надёжно определить предшественника «'+tok.slice(0,35)+'»'+(c.length>1?' (подходит несколько задач)':' (не найден)'));});
     if(ids.length)cur.deps=(cur.deps||[]).concat(ids.filter(x=>!(cur.deps||[]).includes(x)));});
-  if(S.tasks.some(t=>t.type)&&!ui.modePicked)ui.mode='blocks';
   save();imp=null;dlg.onchange=null;dlg.close();tab='plan';render();
   const dep=S.tasks.filter(t=>(t.deps||[]).length).length;
   info('Результат импорта',`<div>Добавлено: <b>${add}</b>, обновлено: <b>${upd}</b>.${pend?` Изменений сроков, ждущих вашего решения: <b>${pend}</b> (сами они не применяются: см. «Риски»).`:''}</div>${unres.length?`<div class="warn"><b>Связи, требующие подтверждения (${unres.length})</b>${unres.slice(0,8).map(x=>'<div class="s">'+esc(x)+'</div>').join('')}<div class="s">Зависимости я не придумываю: откройте задачу и выберите «Зависит от» вручную.</div></div>`:''}${an.length?`<div class="warn"><b>Замечания к данным (${an.length})</b>${an.slice(0,10).map(x=>'<div class="s">'+esc(x)+'</div>').join('')}${an.length>10?'<div class="s">… и ещё '+(an.length-10)+'</div>':''}</div>`:'<div class="s">Противоречий и пропусков в данных не найдено.</div>'}`);
@@ -2977,6 +2982,15 @@ document.addEventListener('click',e=>{
   else if(a==='fmore'){const m=$('#fmore');if(m){m.hidden=!m.hidden;b.textContent=m.hidden?'▾ Все поля':'▴ Кратко';const sm=$('#fms');if(sm)sm.style.display=m.hidden?'':'none';}}
   else if(a==='add')taskForm();
   else if(a==='addhome')taskForm(null,'home');
+  else if(a==='wkform'){const t0=today(),nw=wdSnap(addDays(t0,1));
+    const c=S.tasks.filter(t=>isOpen(t)&&!isHome(t)&&isWork(t)&&!unavail(t)&&!isDaily(t)&&!isCallT(t)&&(t.wkd===t0||(t.due&&diff(t.due,nw)<=0&&!holdNow(t,nw)&&!notYet(t,nw)))).sort((a,b)=>score(b)-score(a));
+    dlg.onchange=null;dlg.onclose=null;
+    dlg.innerHTML=`<form method="dialog"><h3>${dt(t0).getDay()===6?'Рабочая суббота':'Рабочее воскресенье'}</h3><div class="s">Задачи на ближайший рабочий день (${fmt(nw)}) по приоритету. Отметьте, что сделаете в выходной: они появятся в плане на сегодня.</div>${c.length?c.map(t=>`<label class="cr"><input type="checkbox" value="${t.id}" ${t.wkd===t0?'checked':''}><span class="grow">${esc(t.title)}<div class="s">${t.due?'срок '+fmt(t.due)+' · ':''}${rem(t)>0?'около '+Math.round(rem(t)*10)/10+' ч':'без оценки'}${t.project?' · '+esc((S.projects.find(p=>p.id===t.project)||{}).name||''):''}</div></span></label>`).join(''):'<div class="empty">На ближайший рабочий день задач нет.</div>'}<div class="bar"><button type="button" class="pri" data-act="wkgo">Сформировать</button><button>Закрыть</button></div></form>`;
+    dlg.dataset.wk=c.map(t=>t.id).join(',');try{dlg.showModal();}catch(e){}}
+  else if(a==='wkgo'){const t0=today(),ids=(dlg.dataset.wk||'').split(',').filter(Boolean),on=new Set([...dlg.querySelectorAll('input[type=checkbox]:checked')].map(x=>x.value));let n=0;
+    ids.forEach(id=>{const t=S.tasks.find(x=>x.id===id);if(!t)return;if(on.has(id)){t.wkd=t0;n++;}else if(t.wkd===t0)delete t.wkd;});
+    try{dlg.close();}catch(e){}save();render();toast(n?'Рабочий выходной: задач '+n:'Рабочий выходной не сформирован');}
+  else if(a==='wkclear'){const t0=today();S.tasks.forEach(t=>{if(t.wkd===t0)delete t.wkd;});save();render();toast('Рабочий выходной отменён');}
   else if(a==='mode'){ui.mode=b.dataset.m;ui.modePicked=true;render();}
   else if(a==='stale'){ui.fs='stale';ui.fk='';ui.fp='';tab='plan';render();window.scrollTo(0,0);}
   else if(a==='resetblocks'){if(confirm('Вернуть расписание дня из вашей книги? Текущие изменения будут потеряны.')){S.settings.blocks=DEF_BLOCKS;save();render();}}
