@@ -672,7 +672,8 @@ function callCard(t){const imp=+t.imp||2,d=t.due?diff(t.due,today()):0,n=t.mv||0
     <div class="s"><span title="Важность">${'●'.repeat(Math.min(3,Math.max(0,Math.round(imp))))}${'○'.repeat(3-Math.min(3,Math.max(0,Math.round(imp))))}${imp%1?' '+impTxt(imp):''}</span>${d<0?' · <span class="b red">'+(-d)+' дн. назад</span>':''}${n?' · переносов: '+n:''}${t.imp0&&imp>t.imp0?' · важность повышена с '+impTxt(t.imp0)+' до '+impTxt(imp):''}</div></span>
     <button data-act="tpost" data-id="${t.id}" title="Перенести на другой срок (важность вырастет)">↪ Перенести</button></div>`;}
 function callsView(){const L=callsToday();
-  return `<div class="card" style="display:block"><div class="t">📞 Связаться сегодня${L.length?' ('+L.length+')':''}</div>${L.length?L.map(callCard).join(''):'<div class="s">На сегодня звонков нет.</div>'}<div class="bar"><button data-act="newcall">+ Звонок</button></div></div>`;}
+  const fold=!!S.settings.callsFold;
+  return `<div class="card" style="display:block"><div class="t" data-act="callsfold" style="cursor:pointer;user-select:none" title="Свернуть / развернуть">📞 Связаться сегодня${L.length?' ('+L.length+')':''} <span class="s">${fold?'▸ развернуть':'▾ свернуть'}</span></div>${fold?'':(L.length?L.map(callCard).join(''):'<div class="s">На сегодня звонков нет.</div>')+'<div class="bar"><button data-act="newcall">+ Звонок</button></div>'}</div>`;}
 function callForm(t){
   const isNew=!t;t=t||{id:uid(),title:'',kind:'work',type:'Звонок',project:ui.fp||'',start:'',due:today(),imp:2,est:0.1,status:'todo',resp:'',note:'',repeat:''};
   const imp0=+t.imp,impR=Math.min(3,Math.max(1,Math.round(imp0||2)));
@@ -1110,7 +1111,7 @@ function notYet(t,t0){if(t.hold&&diff(t.hold,t0)>0&&(t.hp||!(t.due&&diff(t.due,t
 function planDay(kind){
   const t0=today(),home=kind==='home';
   const cap=home?(+S.settings.homeHours||1):(+S.settings.hours||6);
-  const open=S.tasks.filter(t=>isOpen(t)&&isHome(t)===home&&isWork(t)&&!unavail(t));
+  const open=S.tasks.filter(t=>isOpen(t)&&isHome(t)===home&&isWork(t)&&!unavail(t)&&!isCallT(t));
   const cand=[],later=[];
   open.forEach(t=>(notYet(t,t0)?later:cand).push(t));
   cand.sort(byScore);
@@ -1631,7 +1632,8 @@ function vToday(){
   {
     P.day.forEach(t=>SHOWN.add(t.id));
     h+=`<h2>План на ${fmt(t0)} · ${P.used} из ${P.cap} ч</h2>`;
-    h+=P.day.length?P.day.map(dayCard).join(''):'<div class="empty">На сегодня задач нет 🎉</div>';
+    if(cl.length){const ch=Math.round(cl.length*(+S.settings.callMin||6))/60;h+=`<div class="cr"><input type="checkbox" data-act="callsall" title="Все звонки выполнены"><span class="grow">📞 <b>Звонки</b> (${cl.length}) <div class="s">общая задача на день, около ${Math.max(0.1,Math.round(ch*10)/10)} ч · список в блоке выше; отметка закрывает все звонки сразу</div></span></div>`;}
+    h+=P.day.length?P.day.map(dayCard).join(''):(cl.length?'':'<div class="empty">На сегодня задач нет 🎉</div>');
     if(P.reserve.length){h+=`<h2><a href="#" data-act="reserve" style="color:inherit">Резерв (${P.reserve.length}) ${ui.reserve?'▾':'▸'}</a></h2>`;if(ui.reserve)h+=P.reserve.map(dayCard).join('');}
     {const lt=P.later.filter(t=>!holdNow(t,t0));if(lt.length)h+=`<details><summary>Ещё не начались (${lt.length})</summary>${lt.map(dayCard).join('')}</details>`;}
   }
@@ -2982,6 +2984,7 @@ document.addEventListener('click',e=>{
   else if(a==='fmore'){const m=$('#fmore');if(m){m.hidden=!m.hidden;b.textContent=m.hidden?'▾ Все поля':'▴ Кратко';const sm=$('#fms');if(sm)sm.style.display=m.hidden?'':'none';}}
   else if(a==='add')taskForm();
   else if(a==='addhome')taskForm(null,'home');
+  else if(a==='callsfold'){S.settings.callsFold=S.settings.callsFold?0:1;save();render();}
   else if(a==='wkform'){const t0=today(),nw=wdSnap(addDays(t0,1));
     const c=S.tasks.filter(t=>isOpen(t)&&!isHome(t)&&isWork(t)&&!unavail(t)&&!isDaily(t)&&!isCallT(t)&&(t.wkd===t0||(t.due&&diff(t.due,nw)<=0&&!holdNow(t,nw)&&!notYet(t,nw)))).sort((a,b)=>score(b)-score(a));
     dlg.onchange=null;dlg.onclose=null;
@@ -3159,6 +3162,7 @@ document.addEventListener('change',e=>{
   const el=e.target,a=el.dataset&&el.dataset.act;if(!a)return;
   if(a==='iqoff'){S.settings.iqoff=!el.checked;save();render();return;}
   if(a==='homen'){S.settings.homeOff=!el.checked;save();render();return;}
+  if(a==='callsall'){const L=callsToday();if(!L.length||!el.checked){render();return;}if(L.length>1&&!confirm('Отметить все звонки на сегодня ('+L.length+') выполненными?')){el.checked=false;return;}L.forEach(t=>{t.status='done';t.doneAt=today();lrec(t);});save();render();toast('Звонки отмечены выполненными: '+L.length);return;}
   if(a==='shopdone'){const i=S.shop.find(x=>x.id===el.dataset.id);if(i){i.done=el.checked;i.doneAt=el.checked?Date.now():0;save();render();}return;}
   if(a==='toggle'){if(el.checked&&!el._go){const row=el.closest('.dc,.card,.cr');if(row&&!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)){el._go=1;row.classList.add('ckdone');setTimeout(()=>{if(document.contains(el))el.dispatchEvent(new Event('change',{bubbles:true}));else{el.checked=false;render();}},560);return;}}
     const t=S.tasks.find(x=>x.id===el.dataset.id);if(!t)return;
